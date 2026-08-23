@@ -6,6 +6,129 @@ retrieves the best-matching chunks for a question, and asks an LLM to write a gr
 with source citations — then serves that pipeline through a custom web frontend ("Archive") as
 well as a FastAPI JSON API, a CLI, and a Streamlit alternative.
 
+## Architecture Overview
+
+### High-Level System Architecture
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────┐
+│                          ATMAN RAG SYSTEM OVERVIEW                              │
+└─────────────────────────────────────────────────────────────────────────────────┘
+
+                               USER INTERFACES
+                                     │
+          ┌──────────────────────────┼──────────────────────────┐
+          │                          │                          │
+    ┌─────▼──────┐         ┌─────────▼────────┐      ┌─────────▼──────┐
+    │  Web UI    │         │   CLI (ask.py)   │      │  Streamlit     │
+    │ (frontend) │         │                  │      │   (app.py)     │
+    └─────┬──────┘         └─────────┬────────┘      └─────────┬──────┘
+          │                          │                         │
+          └──────────────────────────┼─────────────────────────┘
+                                     │
+                          ┌──────────▼───────────┐
+                          │  FastAPI Backend     │
+                          │  (api.py)            │
+                          │  Endpoints: /api/ask │
+                          │  /api/documents,     │
+                          │  /api/health         │
+                          └──────────┬───────────┘
+                                     │
+                    ┌────────────────┴────────────────┐
+                    │                                 │
+          ┌─────────▼──────────┐           ┌─────────▼──────────┐
+          │  RAG Orchestration │           │  Evaluation Engine │
+          │  (src/rag.py)      │           │  (eval_rag.py)     │
+          └─────────┬──────────┘           └────────────────────┘
+                    │
+        ┌───────────┼───────────┐
+        │           │           │
+   ┌────▼──┐  ┌─────▼──┐  ┌────▼──────┐
+   │Retrieve│  │ Answer │  │ Grounding │
+   │ Chunks │  │Generate │  │ Gate      │
+   └────┬──┘  └─────┬──┘  └────┬──────┘
+        │          │           │
+        └──────────┼───────────┘
+                   │
+              ┌────▼────────────────────────────┐
+              │  Response with Sources & Citations
+              │  (PDF name + page numbers)
+              └───────────────────────────────────┘
+
+                          VECTOR STORE LAYER
+                                 │
+        ┌────────────────────────┴────────────────────────┐
+        │                                                 │
+   ┌────▼──────────┐                          ┌──────────▼────┐
+   │ FAISS Index   │                          │ Metadata JSON │
+   │ (vectors)     │                          │ (page, doc)   │
+   └────┬──────────┘                          └───────────────┘
+        │
+        └─ (loaded from data/vector_store/)
+
+                           BUILD PIPELINE (Pre-compute)
+                                     │
+        ┌────────────────────────────┼────────────────────────────┐
+        │                            │                            │
+   ┌────▼──────────┐        ┌────────▼────────┐        ┌─────────▼────┐
+   │ Extract Text  │        │  Chunk & Embed  │        │ Store Vectors│
+   │ (pdf_loader)  │───────▶│ (chunking +     │───────▶│ (vector_store)
+   │               │        │  embeddings)    │        │               │
+   │ Input: PDFs   │        │                 │        │ Output: FAISS │
+   └───────────────┘        └─────────────────┘        │ + Metadata    │
+        ▲                                               └───────────────┘
+        │
+    data/source_pdfs/
+```
+
+### Query Processing Flow (Runtime)
+
+```
+User Question
+      │
+      ▼
+┌─────────────────────────────────────────┐
+│ 1. RETRIEVAL (src/retriever.py)         │
+│    • Encode question with embeddings    │
+│    • Semantic search: FAISS cosine      │
+│    • Keyword search: TF-IDF scores      │
+│    • Hybrid blend + rerank by overlap   │
+└─────────────────────────────────────────┘
+      │
+      ▼
+┌─────────────────────────────────────────┐
+│ 2. GROUNDING GATE (src/rag.py)          │
+│    Check: top_score > MIN_RELEVANCE?    │
+│    NO  → "Not found in docs"            │
+│    YES → Continue to answer generation  │
+└─────────────────────────────────────────┘
+      │
+      ▼ (if passed gate)
+┌─────────────────────────────────────────┐
+│ 3. ANSWER GENERATION (src/answering.py) │
+│                                         │
+│    Option A (NVIDIA key set):           │
+│    → LLM generates grounded answer      │
+│    → Cite [1], [2], etc.               │
+│                                         │
+│    Option B (fallback):                 │
+│    → Extract key sentences              │
+│    → Return with citations              │
+└─────────────────────────────────────────┘
+      │
+      ▼
+┌─────────────────────────────────────────┐
+│ 4. RESPONSE ASSEMBLY                    │
+│    • Answer text                        │
+│    • Is_answerable: true/false          │
+│    • Answer_mode: "nvidia" / "extract"  │
+│    • Sources: [{doc, page, text, ...}] │
+└─────────────────────────────────────────┘
+      │
+      ▼
+   User Interface
+```
+
 ## Pipeline
 
 ```text
@@ -21,6 +144,201 @@ PDFs (data/source_pdfs/)
   -> exposed via FastAPI (api.py) and a static frontend (frontend/),
      plus a CLI (ask.py) and a Streamlit app (app.py)
 ```
+
+## Project Structure & Components
+
+### 📁 Directory Organization
+
+```
+ATMAN/
+├── api.py                      # FastAPI backend server
+├── app.py                      # Streamlit UI (alternative frontend)
+├── ask.py                      # CLI interface
+├── build_index.py              # Vector store builder (run once)
+├── generate_sample_log.py      # Sample Q&A generator
+├── eval_rag.py                 # Evaluation harness
+├── requirements.txt            # Python dependencies
+├── .env.example                # Config template
+├── .gitignore                  # Git ignore rules
+├── README.md                   # This file
+│
+├── src/                        # Core pipeline modules
+│   ├── __init__.py
+│   ├── config.py               # Config loader & constants
+│   ├── pdf_loader.py           # PDF text extraction
+│   ├── chunking.py             # Text chunking (sentence-aware)
+│   ├── embeddings.py           # Embedding encoder (with fallback)
+│   ├── vector_store.py         # FAISS index management
+│   ├── retriever.py            # Hybrid search & ranking
+│   ├── answering.py            # LLM answer generation
+│   └── rag.py                  # Pipeline orchestration
+│
+├── frontend/                   # Web UI (ChatGPT-style)
+│   ├── index.html              # Main page structure
+│   ├── styles.css              # Styling
+│   └── script.js               # Frontend logic & API calls
+│
+├── data/
+│   ├── source_pdfs/            # 7 input PDFs
+│   │   ├── API_Reference.pdf
+│   │   ├── Employee_Handbook.pdf
+│   │   ├── Onboarding_Guide.pdf
+│   │   ├── Pricing_and_SLA.pdf
+│   │   ├── Security_Policy.pdf
+│   │   ├── FAQ.pdf
+│   │   └── Terms_of_Service.pdf
+│   │
+│   └── vector_store/           # Generated (do not edit)
+│       ├── index.faiss         # FAISS index (binary)
+│       ├── metadata.json       # Chunk metadata (doc, page, text)
+│       └── store_config.json   # Build configuration
+│
+├── tests/                      # Test suite
+│   ├── test_chunking.py        # Chunking logic tests
+│   ├── test_nvidia_prompt.py   # Prompt construction tests
+│   ├── test_rag_contract.py    # RAG output contract tests
+│   └── test_retrieval_quality.py # Retrieval evaluation
+│
+└── sample_qa_log.md            # Generated Q&A sample (deliverable)
+```
+
+### 🔧 Core Modules Reference
+
+| Module | Purpose | Key Functions | Input | Output |
+|--------|---------|---------------|-------|--------|
+| **pdf_loader.py** | Extract text from PDFs | `load_pdf_text()` | PDF file path | List of (text, page_num, doc_name) tuples |
+| **chunking.py** | Split text into chunks | `chunk_text()` | Raw text string | List of chunks with metadata |
+| **embeddings.py** | Generate vector embeddings | `Embedder.encode()` | Text strings | 384-dimensional vectors (or fallback) |
+| **vector_store.py** | Manage FAISS index | `build_index()`, `load_store()` | Chunks + embeddings | FAISS IndexFlatIP + metadata.json |
+| **retriever.py** | Search & rank chunks | `Retriever.search()` | Question + top_k | List of Source objects (doc, page, score, text) |
+| **answering.py** | Generate final answer | `generate_answer()` | Question + chunks | Answer text + answer_mode ("nvidia"/"extractive") |
+| **rag.py** | Orchestrate pipeline | `answer_question()` | Question + top_k | RagResult (answer, sources, is_answerable, mode) |
+| **api.py** | REST API server | `/api/ask`, `/api/documents`, `/api/health` | HTTP requests | JSON responses |
+
+### 🎯 Advanced Features & Implementation
+
+#### 1. **Hybrid Search** ✨ (src/retriever.py)
+Combines multiple ranking signals for superior retrieval:
+- **Semantic Component** (FAISS): Cosine similarity in embedding space for semantic understanding
+- **Keyword Component** (TF-IDF): Exact term matching for precise entity retrieval
+- **Reranking with Overlap Bonus**: Boosts chunks where query terms appear
+
+```python
+# Configuration in .env
+HYBRID_SEMANTIC_WEIGHT=0.7      # Semantic search importance
+HYBRID_KEYWORD_WEIGHT=0.3       # Keyword search importance
+RERANK_OVERLAP_WEIGHT=0.2       # Term overlap bonus
+
+# Final Score Calculation
+final_score = (
+    semantic_score * HYBRID_SEMANTIC_WEIGHT +
+    keyword_score * HYBRID_KEYWORD_WEIGHT +
+    overlap_score * RERANK_OVERLAP_WEIGHT
+)
+```
+
+**Why This Matters:**
+- Semantic search alone misses exact strings (API endpoint names, plan names, policy terms)
+- Keyword search alone ignores meaning and context
+- Hybrid approach captures both understanding and precision
+
+#### 2. **Grounding Gate** 🚫 (src/rag.py)
+Prevents hallucination by checking retrieval confidence before generation:
+```python
+if top_retrieval_score < MIN_RELEVANCE_SCORE:
+    return "This information is not found in the documents"
+    # Skips LLM entirely—no opportunity for fabrication
+else:
+    return generate_answer(question, chunks)
+```
+
+**Prevents:**
+- Confident-sounding but false answers
+- Hallucinated citations
+- Out-of-scope answers dressed up as facts
+
+#### 3. **Graceful Degradation** ⚡ (src/answering.py)
+Works completely offline with automatic fallback:
+- **Option A** (NVIDIA_API_KEY set): LLM generates fluent, natural answers
+- **Option B** (fallback): Extracts key sentences from chunks verbatim
+
+Both modes:
+- Return valid citations
+- Refuse out-of-scope questions
+- Show answer confidence level
+
+#### 4. **Source Attribution** 📎 (Complete Pipeline)
+Every source carries full provenance:
+- **Document name** (PDF filename, e.g., "Pricing_and_SLA.pdf")
+- **Page number** (exact location, e.g., "p. 3")
+- **Chunk ID** (internal reference)
+- **Relevance score** (0.0-1.0 confidence)
+- **Exact text** (for verification)
+
+Propagates through:
+- `src/retriever.py` → Search results
+- `src/rag.py` → Pipeline output
+- `api.py` → JSON API response
+- `frontend/` → User display with PDF name + page
+
+#### 5. **Conversation History** 💬 (frontend/script.js)
+Client-side session management:
+- Messages stored in DOM (`#messagesContainer`)
+- "New Chat" button clears conversation
+- Per-session only (no server persistence)
+- Suitable for single-session Q&A workflow
+
+#### 6. **Evaluation Metrics** 📊 (eval_rag.py)
+Automated quality assessment on labeled test set:
+
+```python
+EVAL_CASES = [
+    # Answerable questions (should find correct document)
+    {"question": "How much PTO...", "document": "Employee_Handbook.pdf", "answerable": True},
+    {"question": "What is the Enterprise SLA...", "document": "Pricing_and_SLA.pdf", "answerable": True},
+    
+    # Unanswerable questions (should reject)
+    {"question": "What is the capital of Brazil?", "document": None, "answerable": False},
+    {"question": "Who won the 2026 FIFA World Cup?", "document": None, "answerable": False},
+]
+```
+
+Tests:
+- ✓ Top retrieved chunk from expected document
+- ✓ Correct answerability classification
+- ✓ No false confidence on out-of-scope questions
+
+#### 7. **Multiple Interfaces** 🔌 (Production Ready)
+**Web UI** (`frontend/`):
+- ChatGPT-style conversation
+- Real-time status indicator
+- Document shelf sidebar
+- Adjustable retrieval depth
+- Source badges with PDF names & page numbers
+
+**API** (`api.py`):
+- RESTful JSON endpoints
+- Auto-generated Swagger docs
+- Production-ready FastAPI
+
+**CLI** (`ask.py`):
+- Command-line interface
+- Programmatic access
+
+**Streamlit** (`app.py`):
+- Alternative UI with widgets
+- Session state management
+
+#### 8. **Offline Fallback Chain** 🔗
+**Embeddings:**
+- Primary: `sentence-transformers/all-MiniLM-L6-v2` (384-dim, 66M params)
+- Fallback: `scikit-learn HashingVectorizer` (local, no network needed)
+
+**LLM:**
+- Primary: NVIDIA API (Deepseek-v4-flash)
+- Fallback: Extractive mode (pull sentences from chunks)
+
+**Result:** Complete functionality even without internet or API keys
 
 ## What's in this repo
 
