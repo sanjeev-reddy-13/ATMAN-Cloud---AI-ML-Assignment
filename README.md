@@ -6,6 +6,8 @@ retrieves the best-matching chunks for a question, and asks an LLM to write a gr
 with source citations — then serves that pipeline through a custom web frontend ("Archive") as
 well as a FastAPI JSON API and a CLI.
 
+<img width="1909" height="862" alt="image" src="https://github.com/user-attachments/assets/846a7bb0-3d86-45c8-a9b4-698863ad7ff9" />
+
 ## Architecture Overview
 
 ### High-Level System Architecture
@@ -213,6 +215,7 @@ ATMAN/
 | **answering.py** | Generate final answer | `generate_answer()` | Question + chunks | Answer text + answer_mode ("nvidia"/"extractive") |
 | **rag.py** | Orchestrate pipeline | `answer_question()` | Question + top_k | RagResult (answer, sources, is_answerable, mode) |
 | **api.py** | REST API server | `/api/ask`, `/api/documents`, `/api/health` | HTTP requests | JSON responses |
+
 
 ### 🎯 Advanced Features & Implementation
 
