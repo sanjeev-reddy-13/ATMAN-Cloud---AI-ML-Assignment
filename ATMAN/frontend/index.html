@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Atman Document Q&A — ChatGPT-Style RAG</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📚</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<div class="app-container">
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <div class="logo">📚 Atman RAG</div>
+      <button class="new-chat-btn" id="newChatBtn">+ New Chat</button>
+    </div>
+
+    <div class="documents-panel">
+      <div class="panel-label">Indexed Documents</div>
+      <div id="shelfList" class="documents-list">
+        <div class="doc-item skeleton">Loading…</div>
+      </div>
+      <div id="shelfTotals" class="docs-totals">—</div>
+    </div>
+  </aside>
+
+  <!-- Main Chat Area -->
+  <main class="chat-container">
+    <!-- Header -->
+    <header class="chat-header">
+      <div class="header-title">
+        <h1>Document Q&A Assistant</h1>
+        <p>Grounded answers from your PDF library</p>
+      </div>
+      <div id="statusPill" class="status-indicator status-pending">
+        <span class="dot"></span>
+        <span id="statusLabel">Checking index…</span>
+      </div>
+    </header>
+
+    <!-- Chat Messages Area -->
+    <div id="messagesContainer" class="messages-container">
+      <div class="empty-state">
+        <div class="empty-icon">🔍</div>
+        <h2>Ask me anything</h2>
+        <p>I'll search through your documents and provide grounded answers with sources.</p>
+        
+        <div class="suggestions-grid" id="suggestionsGrid">
+          <!-- Sample questions will be inserted here -->
+        </div>
+      </div>
+    </div>
+
+    <!-- Input Area -->
+    <div class="input-area">
+      <form id="askForm" class="ask-form">
+        <div class="input-wrapper">
+          <textarea
+            id="questionInput"
+            class="message-input"
+            placeholder="Ask about your documents... (Shift+Enter for new line)"
+            rows="1"
+            maxlength="2000"
+          ></textarea>
+          <div class="input-controls">
+            <label class="sources-control">
+              <span class="label-text">Sources:</span>
+              <input type="range" id="topkInput" min="2" max="8" value="4" class="slider">
+              <span id="topkValue" class="value-display">4</span>
+            </label>
+            <button type="submit" id="askButton" class="send-button">
+              <span id="askButtonLabel">Send</span>
+            </button>
+          </div>
+        </div>
+      </form>
+      <p class="input-hint">Answers are grounded only in the documents. Unanswerable questions are flagged.</p>
+    </div>
+  </main>
+</div>
+
+<script src="script.js"></script>
+
+</body>
+</html>

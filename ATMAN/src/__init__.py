@@ -1,0 +1,2 @@
+"""Simple RAG project package."""
+
